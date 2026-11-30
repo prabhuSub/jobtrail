@@ -211,13 +211,15 @@ window.Haptic = (() => {
     const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
     label.appendChild(i); document.body.appendChild(label); return label;
   }
-  function buzz(pattern, ticks) {
+  const native = window.webkit?.messageHandlers?.haptic;   // inside Hyperday's JobTrail tab
+  function buzz(pattern, ticks, kind) {
     if (!phone || performance.now() - last < 90) return;   // one tick per tap, even if two paths fire
     last = performance.now();
+    if (native) { try { native.postMessage(kind); } catch {} return; }
     if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch {} return; }
     const l = sw(); l.click(); for (let k = 1; k < ticks; k++) setTimeout(() => l.click(), k * 110);
   }
-  const api = { phone, tap: () => buzz(10, 1), done: () => buzz([12, 60, 12], 2), fail: () => buzz([30, 50, 30, 50, 30], 3) };
+  const api = { phone, tap: () => buzz(10, 1, 'tap'), done: () => buzz([12, 60, 12], 2, 'done'), fail: () => buzz([30, 50, 30, 50, 30], 3, 'fail') };
   // every tap on a control (buttons, links, tabs, list rows)
   document.addEventListener('click', (e) => {
     if (!phone || !e.isTrusted) return;
