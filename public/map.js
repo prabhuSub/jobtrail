@@ -409,16 +409,10 @@ const Card = (() => {
     el.addEventListener('click', ev => { const a = ev.target.closest('[data-open]'); if (a) { ev.stopPropagation(); openId(a.dataset.open, null); } const p = ev.target.closest('[data-pick]'); if (p) { close(); onPick(p.dataset.pick); } });
   }
   function close() { if (!el) return; if (el.classList.contains('on')) window.Sound?.ui('close'); el.classList.remove('on'); cur = null; detail = null; mediaKey = ''; clearInterval(timer); el.querySelectorAll('audio,video').forEach(m => m.pause()); document.querySelectorAll('.mn.sel').forEach(x => x.classList.remove('sel')); }
-  function position(anchorEl) {
+  function position() {
     const phone = innerWidth < 720;
-    el.classList.toggle('sheet', phone);
-    if (phone) { el.style.left = el.style.top = el.style.width = ''; return; }
-    const r = anchorEl?.getBoundingClientRect() || { left: innerWidth / 2, right: innerWidth / 2, top: 120, bottom: 120 };
-    const w = Math.min(560, innerWidth - 32); el.style.width = w + 'px';
-    let x = r.right + 14; if (x + w > innerWidth - 16) x = r.left - w - 14; if (x < 16) x = Math.max(16, Math.min(innerWidth - w - 16, r.left));
-    const h = Math.min(el.offsetHeight || 420, innerHeight - 32);
-    const y = Math.max(16, Math.min(r.top - 20, innerHeight - h - 16));
-    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.classList.toggle('sheet', phone); el.classList.toggle('drawer', !phone);
+    el.style.left = el.style.top = el.style.width = '';
   }
   function openId(id, anchorEl) {
     window.Sound?.ui('open');
@@ -428,7 +422,7 @@ const Card = (() => {
     cur = { id }; detail = null; mediaKey = '';
     el.querySelector('.fmedia').innerHTML = '';
     el.querySelectorAll('audio,video').forEach(m => m.pause());
-    render(); el.classList.add('on'); position(anchorEl || n?.el);
+    render(); position(); el.classList.add('on'); el.querySelector('.fbody').scrollTop = 0;
     clearInterval(timer);
     const job = jobOf(id);
     if (job) { fetchDetail(job); timer = setInterval(() => fetchDetail(job), 3000); }
@@ -439,6 +433,41 @@ const Card = (() => {
   }
   async function fetchDetail(job) {
     try { const r = await fetch('/api/detail?id=' + enc(job.id)); const d = await r.json(); if (cur && jobOf(cur.id)?.id === job.id) { detail = d; render(); } } catch {}
+  }
+  // tqdm-style bars print a new line every tick: keep only the newest line of each bar
+  const BAR = /(\d{1,3})%\s*\||\b\d+\/\d+\s*\[[\d:]+<[\d:?]+/;
+  function foldLog(text) {
+    const lines = String(text || '').split(/\r?\n|\r/), last = new Map(); let folded = 0;
+    lines.forEach((l, i) => { if (BAR.test(l)) { const k = l.split(/\d{1,3}%|\d+\/\d+/)[0].trim(); last.set(k, i); } });
+    const out = lines.filter((l, i) => { if (!BAR.test(l)) return true; const keep = last.get(l.split(/\d{1,3}%|\d+\/\d+/)[0].trim()) === i; if (!keep) folded++; return keep; });
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    return { text: out.join('\n'), folded };
+  }
+  function progressOf(text, step) {
+    const lines = String(text || '').split(/\r?\n|\r/).reverse();
+    for (const l of lines) {
+      const m = /(\d+)\/(\d+)\s*\[([\d:]+)<([\d:?]+)(?:,\s*([^\]]+))?\]/.exec(l), p = /(\d{1,3})%\s*\|/.exec(l);
+      if (m || p) {
+        const done = m ? +m[1] : null, total = m ? +m[2] : null, pct = total ? done / total * 100 : +p[1];
+        const what = l.split(/\d{1,3}%|\d+\/\d+/)[0].replace(/[:\s|]+$/, '').trim();
+        return { pct: Math.min(100, pct), done, total, eta: m?.[4], rate: m?.[5]?.trim(), what };
+      }
+    }
+    const st = /(\d+)\s*\/\s*(\d+)/.exec(step || '');
+    if (st && +st[2]) return { pct: +st[1] / +st[2] * 100, done: +st[1], total: +st[2], what: 'step' };
+    return null;
+  }
+  function hero(j, logText) {
+    const pr = progressOf(logText, j.step), live = !j.endedAt;
+    const elapsed = j.endedAt ? dur(j.endedAt - j.startedAt) : `<span data-start="${j.startedAt}">${dur(Date.now() - j.startedAt)}</span>`;
+    const chips = [`<span class="pill ${j.state}">${esc(j.state)}</span>`, `<span class="hc"><i>time</i>${elapsed}</span>`,
+      live ? `<span class="hc"><i>cpu</i>${j.cpu.toFixed(0)}%</span>` : '', j.step ? `<span class="hc"><i>step</i>${esc(j.step)}</span>` : ''].join('');
+    const bar = pr ? `<div class="hprog"><div class="hpl"><b>${pr.pct.toFixed(0)}%</b><span>${esc(pr.what || 'progress')}${pr.total ? ` · ${pr.done}/${pr.total}` : ''}</span><span class="hpr">${pr.eta && live ? 'about ' + esc(pr.eta) + ' left' : ''}${pr.rate ? ' · ' + esc(pr.rate) : ''}</span></div><div class="hbar ${j.state}"><i style="width:${pr.pct.toFixed(1)}%"></i></div></div>` : '';
+    return `<div class="hero">${chips ? `<div class="hchips">${chips}</div>` : ''}${bar}</div>`;
+  }
+  function logBlock(title, path, raw) {
+    const { text, folded } = foldLog(raw);
+    return `<div class="dsec"><div class="k">${title} <span>${esc(path)}</span>${folded ? `<em>${folded} progress lines folded</em>` : ''}</div><pre class="log">${esc(text) || '(empty)'}</pre></div>`;
   }
   const kv = (k, v) => v == null || v === '' ? '' : `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
   function mediaHTML(j, o) {
@@ -452,6 +481,7 @@ const Card = (() => {
     if (!cur || !el || cur.custom) return;
     const id = cur.id, n = nodes.get(id), fh = el.querySelector('.fh'), dyn = el.querySelector('.fdyn'), media = el.querySelector('.fmedia');
     let head = '', body = '', mk = '', mhtml = '';
+    const detOpen = !!dyn.querySelector('details.dmore[open]');
     if (id.startsWith('j:') || id.startsWith('o:')) {
       const j = jobOf(id); if (!j) { head = '<div><b>Job ended</b></div>'; }
       else {
@@ -459,19 +489,22 @@ const Card = (() => {
         const isOut = id.startsWith('o:'), o = isOut ? (nodes.get(id)?.out || outFor(j)) : null;
         head = `<span class="fst ${j.state}"></span><div><b>${esc(isOut && o ? base(o.path) : j.label)}</b><span>${isOut ? `made by ${esc(j.label)}` : `${esc(j.state)}${j.step ? ' · ' + esc(j.step) : ''}`} · ${esc(m?.name || j.machine)}</span></div>`;
         if (isOut && o) {
-          body = `<div class="dgrid">${kv('File', esc(o.path))}${kv('Size', size(o.size))}${kv('Written', o.mtime ? new Date(o.mtime).toLocaleString() + ` (${ago(o.mtime)})` : '')}${kv('Machine', esc(m?.name))}</div>
-            ${o.log || kindOf(o.path) === 'text' ? `<div class="dsec"><div class="k">Latest lines</div><pre class="log">${d ? esc(d.logTail || (j.tail || []).join('\n') || '(empty)') : esc((j.tail || []).join('\n'))}</pre></div>` : ''}
+          body = `${o.log ? hero(j, d ? d.logTail : (j.tail || []).join('\n')) : ''}<div class="dgrid">${kv('File', esc(o.path))}${kv('Size', size(o.size))}${kv('Written', o.mtime ? new Date(o.mtime).toLocaleString() + ` (${ago(o.mtime)})` : '')}${kv('Machine', esc(m?.name))}</div>
+            ${o.log || kindOf(o.path) === 'text' ? logBlock('Latest lines', tildeP(o.path), d ? (d.logTail || (j.tail || []).join('\n')) : (j.tail || []).join('\n')) : ''}
             <div class="fact"><button data-open="j:${esc(j.id)}">Open the job</button></div>`;
           mk = o.path + o.mtime; mhtml = mediaHTML(j, o);
         } else {
-          const elapsed = j.endedAt ? dur(j.endedAt - j.startedAt) : `<span data-start="${j.startedAt}">${dur(Date.now() - j.startedAt)}</span>`;
-          body = `<div class="dgrid">${kv('Elapsed', elapsed)}${kv('Started', new Date(j.startedAt).toLocaleString())}${j.endedAt ? kv('Ended', `${new Date(j.endedAt).toLocaleString()} (${ago(j.endedAt)})`) : ''}
-              ${kv('CPU / memory', `${j.cpu.toFixed(1)}% · ${size(j.rss * 1024)}`)}${kv('PID', j.pid)}${j.waitingOn ? kv('Waits for', 'PID ' + j.waitingOn) : ''}
-              ${kv('Chat', esc(j.chat?.title || '—'))}${kv('Folder', esc(j.cwd || ''))}${kv('Machine', `${esc(m?.name)}${m?.gpu != null ? ` · GPU ${m.gpu}%` : ''}`)}</div>
+          const logRaw = d ? d.logTail : (j.tail || []).join('\n');
+          body = `${hero(j, logRaw)}
+            ${j.log ? logBlock('Log', tildeP(j.log), logRaw) : `<div class="dsec"><div class="k">Log <span>no log file (stdout not redirected)</span></div></div>`}
             ${!j.endedAt && (cpuHist.get(j.id) || []).length > 2 ? `<div class="dsec"><div class="k">CPU, last ${(cpuHist.get(j.id) || []).length} polls</div><div class="bigspark">${spark(cpuHist.get(j.id), 500, 46, '#7aa36a')}</div></div>` : ''}
-            <div class="dsec"><div class="k">Log <span>${esc(j.log ? tildeP(j.log) : 'no log file (stdout not redirected)')}</span></div>${j.log ? `<pre class="log">${d ? esc(d.logTail || '(empty)') : esc((j.tail || []).join('\n')) || 'loading…'}</pre>` : ''}</div>
+            <details class="dmore"${detOpen ? ' open' : ''}><summary>Details</summary>
+            <div class="dgrid">${kv('Started', new Date(j.startedAt).toLocaleString())}${j.endedAt ? kv('Ended', `${new Date(j.endedAt).toLocaleString()} (${ago(j.endedAt)})`) : ''}
+              ${kv('Memory', size(j.rss * 1024))}${kv('PID', j.pid)}${j.waitingOn ? kv('Waits for', 'PID ' + j.waitingOn) : ''}
+              ${kv('Chat', esc(j.chat?.title || '—'))}${kv('Folder', esc(j.cwd || ''))}${kv('Machine', `${esc(m?.name)}${m?.gpu != null ? ` · GPU ${m.gpu}%` : ''}`)}</div>
             <div class="dsec"><div class="k">Command</div><pre>${esc(j.command)}</pre></div>
             ${j.pids?.length ? `<div class="dsec"><div class="k">Processes</div><div class="procs">${j.pids.map(p => `<div><span>${p.pid}</span><span>${p.cpu.toFixed(1)}%</span><span>${size(p.rss * 1024)}</span><span title="${esc(p.cmd)}">${esc(p.cmd)}</span></div>`).join('')}</div></div>` : ''}
+            </details>
             ${typeof killBtn === 'function' ? killBtn(j) : ''}
             <div class="fact"><button data-pick="${esc(j.id)}">Show in list</button></div>`;
           const outs = (d?.outputs || j.outs || []).slice(0, 8);
@@ -514,13 +547,14 @@ const Card = (() => {
     });
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  addEventListener('resize', () => { if (el?.classList.contains('on') && !cur?.custom) position(); });
   document.addEventListener('pointerdown', e => { if (el?.classList.contains('on') && !el.contains(e.target) && !e.target.closest?.('.mn')) close(); });
   function custom(head, body, width) {
     window.Sound?.ui('open');
     ensure(); clearInterval(timer); el.querySelectorAll('audio,video').forEach(m => m.pause());
     cur = { id: 'custom', custom: true };
     el.querySelector('.fh').innerHTML = head; el.querySelector('.fdyn').innerHTML = body; el.querySelector('.fmedia').innerHTML = ''; mediaKey = '';
-    el.classList.add('on'); position(null);
+    el.classList.remove('drawer'); el.classList.toggle('sheet', innerWidth < 720); el.classList.add('on');
     if (!el.classList.contains('sheet')) { const w = Math.min(width || 520, innerWidth - 32); el.style.width = w + 'px'; el.style.left = (innerWidth - w) / 2 + 'px'; el.style.top = '90px'; }
     return el;
   }
