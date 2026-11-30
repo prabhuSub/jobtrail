@@ -521,10 +521,13 @@ async function refreshActivity() {
 
 // a finished job doesn't need its process list or a huge command line in lists and the live stream
 const slim = (j: Job): Job => ({ ...j, pids: [], command: (j.command ?? "").slice(0, 1200), mainCmd: (j.mainCmd ?? "").slice(0, 300), tail: j.tail?.slice(-2) });
+// one mute for every JobTrail view (Mac app, phone, any browser tab): a flag file, sent in every snapshot
+const MUTE_FILE = join(DATA, "muted");
+let soundMuted = existsSync(MUTE_FILE);
 function snapshot() {
   if (DEMO) return demoSnapshot(VERSION);
   return { now: Date.now(), machines: Object.values(machines), live: [...live.values()].sort((a, b) => b.startedAt - a.startedAt),
-    recent: history.filter((j) => (j.endedAt ?? 0) > Date.now() - 86400e3).slice(0, 200).map(slim), progress: progress(), chats: [...livePids.values()], activity, version: VERSION };
+    recent: history.filter((j) => (j.endedAt ?? 0) > Date.now() - 86400e3).slice(0, 200).map(slim), progress: progress(), chats: [...livePids.values()], activity, muted: soundMuted, version: VERSION };
 }
 
 // ---------- real previews of output files ----------
@@ -665,6 +668,11 @@ async function route(req: Request, srv: any): Promise<Response> {
     if (url.pathname === "/api/file") return rawFile(url.searchParams.get("id") ?? "", url.searchParams.get("path") ?? "", req);
     if (url.pathname === "/api/state") return Response.json(snapshot());
     // end a stale orphan (no chat, no parent, idle 6 h+); nothing else can be killed from here
+    if (url.pathname === "/api/sound" && req.method === "POST") {
+      soundMuted = url.searchParams.get("muted") === "1";
+      try { if (soundMuted) writeFileSync(MUTE_FILE, ""); else if (existsSync(MUTE_FILE)) unlinkSync(MUTE_FILE); } catch {}
+      broadcast(); return Response.json({ ok: true, muted: soundMuted });
+    }
     if (url.pathname === "/api/kill" && req.method === "POST") {
       const j = live.get(url.searchParams.get("id") ?? "");
       if (!j) return Response.json({ ok: false, error: "gone" }, { status: 404 });

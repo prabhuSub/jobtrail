@@ -167,6 +167,7 @@
 
   // compare each live snapshot with the last one to hear starts, finishes and failures
   function update(state) {
+    if (typeof state.muted === 'boolean' && state.muted !== muted) setMuted(state.muted, true);
     const jobs = (state.live || []).filter((j) => j.kind === 'job');
     running = jobs.filter((j) => j.state === 'running').length;
     writing = jobs.filter((j) => (j.outs || []).some((o) => Date.now() - o.mtime < 120000)).length;
@@ -184,7 +185,8 @@
     applyAmbient(); scheduleTicks();
   }
 
-  function setMuted(m) {
+  function setMuted(m, fromServer) {
+    if (!fromServer && m !== muted) fetch('/api/sound?muted=' + (m ? 1 : 0), { method: 'POST' }).catch(() => {});
     muted = m; store.set('jt.muted', m ? '1' : '0');
     if (ctx) master.gain.setTargetAtTime(m || document.hidden ? 0 : VOL, ctx.currentTime, .15);
     applyAmbient(); scheduleTicks();
