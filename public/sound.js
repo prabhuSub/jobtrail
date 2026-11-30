@@ -2,13 +2,13 @@
 // (no sound files). While anything runs: soft ticks in step with the pulses. Events: a rising
 // blip when a job starts, a two-note chime when one finishes, a low soft tone when one fails, tiny clicks for the UI.
 // Nothing running = silence. Muted state is remembered per device. Paused while the page is hidden.
-// Four profiles (remembered per device): Classic (above, the default), Beige PC 2000s (PC-speaker beeps; its own
-// steady tick-tock clock), Sound card 1990s (FM-synth bloops, a soft blip on each pulse) and Terminal
+// Four profiles (remembered per device): Classic (above, the default), Office PC 2000s (hard-drive chatter, mouse
+// clicks, soft desktop chimes; v3, the old PC-speaker tick-tock sounded like a hospital monitor), Sound card 1990s (FM-synth bloops, a soft blip on each pulse) and Terminal
 // (Matrix-style text blips; an uneven data trickle of its own).
 (() => {
   const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
   let ctx = null, master = null, humGain = null, humFilter = null, muted = store.get('jt.muted') === '1';
-  const NAMES = { classic: 'Classic', beige: 'Beige PC · 2000s', nineties: 'Sound card · 1990s', term: 'Terminal' };
+  const NAMES = { classic: 'Classic', beige: 'Office PC · 2000s', nineties: 'Sound card · 1990s', term: 'Terminal' };
   let profile = NAMES[store.get('jt.soundProfile')] ? store.get('jt.soundProfile') : 'classic';
   let running = 0, writing = 0, known = null, tickTimer = null;
   const PENTA = [0, 2, 4, 7, 9, 12, 14]; // soft pentatonic steps for the ticks
@@ -50,6 +50,19 @@
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + .002); g.gain.setValueAtTime(gain, t + dur - .003); g.gain.linearRampToValueAtTime(0, t + dur);
     o.connect(f); f.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .02);
   }
+  // v3 2000s office PC: a click of filtered noise (hard-drive head seek, mouse button, key). No pitch, so it never
+  // reads as a monitor beep. bp = band centre: ~900 Hz = drive chatter, ~2500 Hz = mouse/key click
+  let noiseBuf = null;
+  function click(at = 0, gain = .03, bp = 1100, dur = .018) {
+    if (!ensure() || muted) return;
+    if (!noiseBuf) { noiseBuf = ctx.createBuffer(1, ctx.sampleRate * .1, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    const t = ctx.currentTime + at, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = bp * rnd(.85, 1.15); f.Q.value = 1.4;
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    src.connect(f); f.connect(g); g.connect(master); src.start(t, Math.random() * .07); src.stop(t + dur + .01);
+  }
+  // soft early-2000s desktop chime: a warm note with a slow-ish attack (pad, not beep)
+  const pad = (n, at, dur, gain) => { tone(midi(n), { at, dur, gain, type: 'sine', attack: .03 }); tone(midi(n + 12), { at, dur: dur * .6, gain: gain * .25, type: 'triangle', attack: .03, filter: 2500 }); };
   // 1990s sound card (OPL-style FM): a sine carrier wobbled by a sine modulator whose depth decays, so notes go
   // from bright to round. ratio picks the timbre: 1 = brass/organ, 2 = bell, 3.5 = clangy
   function fm(freq, { at = 0, dur = .18, gain = .03, ratio = 1, index = 3, glideTo = null } = {}) {
@@ -77,18 +90,17 @@
     close() { tone(midi(93), { dur: .04, gain: .012, type: 'square', filter: 2200, glideTo: midi(86) }); },
     tab() { tone(midi(88), { dur: .03, gain: .012, type: 'square', filter: 3000 }); },
   };
-  let beigeSide = 0;   // Beige's tick-tock alternates pitch
   const PROFILES = {
     classic,
-    beige: {   // its own clock (scheduleTicks): a steady PC-speaker tick-tock on two fixed pitches
-      tick() { beep(beigeSide ? 1319 : 1760, 0, .022, .009 + Math.min(.006, running * .001)); beigeSide ^= 1; },
-      shimmer() { beep(2637, 0, .012, .006); beep(2637, .05, .012, .006); },
-      start() { beep(1000, 0, .11); },
-      done() { beep(988, 0, .09); beep(1319, .13, .16); },
-      fail() { beep(392, 0, .12, .026); beep(392, .19, .12, .026); beep(294, .38, .3, .028); },
-      open() { beep(2093, 0, .018, .012); },
-      close() { beep(1568, 0, .018, .01); },
-      tab() { beep(1760, 0, .012, .01); },
+    beige: {   // v3 "Office PC · 2000s": hard-drive chatter + mouse clicks + soft desktop chimes (was PC-speaker beeps)
+      tick() { const n = 1 + Math.floor(Math.random() * 4), g = .02 + Math.min(running, 6) * .003; for (let i = 0; i < n; i++) click(i * rnd(.025, .06), g * rnd(.6, 1), 900); },
+      shimmer() { for (let i = 0; i < 6 + Math.floor(Math.random() * 6); i++) click(i * rnd(.018, .035), .016, 1300, .012); },
+      start() { click(0, .03, 2500, .012); pad(72, .05, .35, .026); pad(79, .14, .5, .022); },
+      done() { pad(76, 0, .6, .026); pad(79, .1, .7, .022); pad(84, .2, .9, .02); },
+      fail() { pad(64, 0, .45, .032); pad(59, .22, .7, .03); },
+      open() { click(0, .035, 2600, .01); click(.07, .025, 2200, .01); },
+      close() { click(0, .03, 2200, .01); },
+      tab() { click(0, .032, 2600, .01); },
     },
     term: {   // Matrix-style (original synth): its own uneven trickle (scheduleTicks); writing = short lines typing out
       tick() { if (Math.random() < .75) { const n = 1 + Math.floor(Math.random() * 3), g = .01 + Math.min(running, 6) * .0015; for (let i = 0; i < n; i++) chr(i * rnd(.03, .07), g); } },
@@ -121,11 +133,11 @@
     humFilter.frequency.setTargetAtTime(260 + Math.min(running, 6) * 40, ctx.currentTime, 1.2);   // brighter as more runs
   }
   // ticks in step with the pulses (a run line sends a dot about every 0.87 s); none when idle
-  // when the next background sound plays: Classic and 1990s follow the map's pulses (~0.87 s); Beige keeps its own
+  // when the next background sound plays: Classic and 1990s follow the map's pulses (~0.87 s); Office PC chatters
   // slower steady clock; Terminal trickles at uneven moments with now and then a long quiet spell
   function gap() {
     const busy = Math.min(running, 6);
-    if (profile === 'beige') return Math.max(1100, 1600 - busy * 90) + rnd(-40, 40);
+    if (profile === 'beige') return Math.random() < .2 ? rnd(2000, 4000) : rnd(400, 1600) / (1 + busy * .3);   // drive chatter: uneven
     if (profile === 'term') return Math.random() < .15 ? rnd(2500, 5000) : rnd(250, 2200) / (1 + busy * .35);
     return 870 + rnd(-80, 80);
   }
@@ -136,7 +148,7 @@
       if (!document.hidden) {
         S.tick();
         if (profile === 'term') { if (writing && Math.random() < .4) setTimeout(S.shimmer, rnd(200, 600)); }
-        else if (writing && Math.random() < .5) setTimeout(S.shimmer, profile === 'beige' ? 500 : 180);
+        else if (writing && Math.random() < .5) setTimeout(S.shimmer, profile === 'beige' ? 300 : 180);
       }
       scheduleTicks();
     }, gap());
