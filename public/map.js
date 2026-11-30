@@ -417,6 +417,7 @@ const Card = (() => {
     el.style.left = el.style.top = el.style.width = '';
   }
   function openId(id, anchorEl) {
+    window.Haptic?.tap();   // phones only; a tap on a map node
     window.Sound?.ui('open');
     ensure();
     document.querySelectorAll('.mn.sel').forEach(x => x.classList.remove('sel'));

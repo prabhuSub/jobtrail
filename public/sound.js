@@ -1,5 +1,5 @@
 // JobTrail sound: small, subtle electronic sounds for what the screen is showing, made live with Web Audio
-// (no sound files). While anything runs: a very low hum and soft ticks in step with the pulses. Events: a rising
+// (no sound files). While anything runs: soft ticks in step with the pulses. Events: a rising
 // blip when a job starts, a two-note chime when one finishes, a low soft tone when one fails, tiny clicks for the UI.
 // Nothing running = silence. Muted state is remembered per device. Paused while the page is hidden.
 // Four profiles (remembered per device): Classic (above, the default), Beige PC 2000s (PC-speaker beeps; its own
@@ -23,34 +23,11 @@
       try { ctx = new AC({ latencyHint: 0.2 }); } catch { try { ctx = new AC({ latencyHint: 'playback' }); } catch { ctx = new AC(); } }
       const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -28; comp.ratio.value = 6; comp.connect(ctx.destination);
       master = ctx.createGain(); master.gain.value = muted || document.hidden ? 0 : VOL; master.connect(comp);
-      // hum: the same low sines + slowly breathing lowpass, but rendered ONCE into a 10 s seamless loop (all tones fit
-      // whole cycles in 10 s) and played as one looping buffer. Computing oscillators + an audio-rate filter sweep live
-      // dropped out under heavy GPU renders (heard as static); a looping buffer costs the audio thread almost nothing.
-      humFilter = ctx.createBiquadFilter(); humFilter.type = 'lowpass'; humFilter.frequency.value = 400; humFilter.Q.value = 0.7;
-      humGain = ctx.createGain(); humGain.gain.value = 0; humFilter.connect(humGain); humGain.connect(master);
-      renderHum(ctx.sampleRate).then((buf) => {
-        if (!buf) return;
-        const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(humFilter); src.start();
-      });
+      // v3: no hum any more (Prabhu: it sounded like a motor); the nodes stay so applyAmbient is harmless
+      humFilter = ctx.createBiquadFilter(); humGain = ctx.createGain(); humGain.gain.value = 0;
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
-  }
-  async function renderHum(rate) {
-    try {
-      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!OAC) return null;
-      const L = 10, W = 2, off = new OAC(1, rate * (L + W), rate);   // +2 s warm-up so the filter has settled
-      const f = off.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220; f.Q.value = 2; f.connect(off.destination);
-      for (const [hz, g] of [[55, .6], [82.5, .35], [110.4, .12]]) {   // 550, 825, 1104 cycles in 10 s → seamless
-        const o = off.createOscillator(); o.type = 'sine'; o.frequency.value = hz;
-        const og = off.createGain(); og.gain.value = g; o.connect(og); og.connect(f); o.start();
-      }
-      const lfo = off.createOscillator(); lfo.frequency.value = 0.1; const lg = off.createGain(); lg.gain.value = 70;   // 1 breath per loop
-      lfo.connect(lg); lg.connect(f.frequency); lfo.start();
-      const full = await off.startRendering(), out = new AudioBuffer({ length: rate * L, sampleRate: rate, numberOfChannels: 1 });
-      out.copyToChannel(full.getChannelData(0).subarray(rate * W, rate * (W + L)), 0);   // seconds 2–12: one whole period
-      return out;
-    } catch { return null; }
   }
   // browsers only start audio after a click or tap; the Mac app allows it straight away
   for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => { ensure(); applyAmbient(); }, { passive: true });
@@ -139,7 +116,7 @@
   // hum level follows how much is running; silence when nothing is
   function applyAmbient() {
     if (!ctx) return;
-    const target = muted || !running || profile !== 'classic' ? 0 : Math.min(.05, .018 + running * .006);
+    const target = 0;   // v3: hum removed
     humGain.gain.setTargetAtTime(target, ctx.currentTime, .8);
     humFilter.frequency.setTargetAtTime(260 + Math.min(running, 6) * 40, ctx.currentTime, 1.2);   // brighter as more runs
   }
@@ -178,8 +155,8 @@
       const recent = new Map((state.recent || []).map((j) => [j.id, j.state]));
       let done = 0, failed = 0;
       for (const [id] of known) if (!now.has(id)) { const st = recent.get(id); if (st === 'failed') failed++; else if (st) done++; }
-      if (failed) S.fail(); else if (done) S.done();
-      if (started) setTimeout(S.start, failed || done ? 260 : 0);
+      if (failed) { S.fail(); Haptic.fail(); } else if (done) { S.done(); Haptic.done(); }
+      if (started) { setTimeout(S.start, failed || done ? 260 : 0); if (!failed && !done) Haptic.tap(); }
     }
     known = now;
     applyAmbient(); scheduleTicks();
@@ -207,4 +184,33 @@
     get muted() { return muted; }, init: () => setMuted(muted),
     get state() { return { engine: ctx ? ctx.state : 'not started', profile, running, hum: humGain ? +humGain.gain.value.toFixed(4) : 0, out: master ? +master.gain.value.toFixed(3) : 0 }; },
   };
+})();
+
+// Haptics, phones only (not desktop or iPad). Android: navigator.vibrate. iPhone Safari has no vibrate API;
+// toggling a hidden <input switch> (Safari 18+) gives the system tick, which iOS allows only right after a tap
+// (job events while you're not touching the screen stay silent there). Works even when the sound is muted.
+window.Haptic = (() => {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const phone = coarse && Math.min(screen.width, screen.height) < 600;
+  let label = null, last = 0;
+  function sw() {
+    if (label) return label;
+    label = document.createElement('label'); label.setAttribute('aria-hidden', 'true');
+    label.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none';
+    const i = document.createElement('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1;
+    label.appendChild(i); document.body.appendChild(label); return label;
+  }
+  function buzz(pattern, ticks) {
+    if (!phone || performance.now() - last < 90) return;   // one tick per tap, even if two paths fire
+    last = performance.now();
+    if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch {} return; }
+    const l = sw(); l.click(); for (let k = 1; k < ticks; k++) setTimeout(() => l.click(), k * 110);
+  }
+  const api = { phone, tap: () => buzz(10, 1), done: () => buzz([12, 60, 12], 2), fail: () => buzz([30, 50, 30, 50, 30], 3) };
+  // every tap on a control (buttons, links, tabs, list rows)
+  document.addEventListener('click', (e) => {
+    if (!phone || !e.isTrusted) return;
+    if (e.target.closest('button, a, [onclick], [role="button"], [role="tab"], [role="menuitemradio"], summary, .jrow')) api.tap();
+  }, true);
+  return api;
 })();
