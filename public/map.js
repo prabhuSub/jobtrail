@@ -266,8 +266,10 @@ function layout() {
     // no jobs: name the services that are running (dev servers etc.) instead of just 'idle'; on phones the text sits
     // under the drawn Mac (it used to be centred on top of the Mac's name)
     const svcList = S.live.filter(j => j.kind === 'service' && j.machine === mid && !j.endedAt);
-    const svcNames = (() => { const c = new Map(); for (const j of svcList) c.set(j.label, (c.get(j.label) || 0) + 1); return [...c].map(([l, n]) => esc(l) + (n > 1 ? ` ×${n}` : '')).join(' · '); })();
-    const zst = vertical ? ' style="top:auto;bottom:6px;height:auto;min-height:34px;padding:0 16px;text-align:center"' : ' style="padding:0 24px;text-align:center"';
+    // short program names only (a tail/grep pipeline label can be hundreds of characters), at most 6, then '+N more'
+    const svcNames = (() => { const c = new Map(); for (const j of svcList) { const k = (String(j.label).trim().split(/\s+/).map(t => t.replace(/^\w+=/, '').replace(/^[$(`"']+/, '')).find(t => t) || '?').split('/').pop().slice(0, 24); c.set(k, (c.get(k) || 0) + 1); }
+      const all = [...c].sort((a, b) => b[1] - a[1]).map(([l, n]) => esc(l) + (n > 1 ? ` ×${n}` : '')); return all.slice(0, 6).join(' · ') + (all.length > 6 ? ` · +${all.length - 6} more` : ''); })();
+    const zst = vertical ? ' style="top:auto;bottom:6px;height:auto;min-height:34px;padding:0 16px;text-align:center"' : ' style="left:200px;padding:0 24px;text-align:center"';
     setHTML(zn, '.zb', !m.online ? (m.reconnecting ? `<div class="zempty reconn"${zst}>reconnecting… · showing the last jobs seen ${m.lastOk ? Math.round((Date.now() - m.lastOk) / 1000) + ' s ago' : ''}</div>` : `<div class="zempty err"${zst}>offline · ${esc(m.error || 'unreachable')}</div>`) : jobs.length ? '' :
       `<div class="zempty"${zst}>${svcList.length ? `idle · ${svcList.length} service${svcList.length > 1 ? 's' : ''}: ${svcNames}` : 'idle · nothing heavy running'}</div>`);
     zn.machine = m;
