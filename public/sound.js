@@ -224,7 +224,7 @@ window.Haptic = (() => {
   let beat = null;
   function running(n) {
     if (!phone || !n) { clearInterval(beat); beat = null; return; }
-    if (!beat) beat = setInterval(() => { if (!document.hidden) buzz([15, 40, 25, 40, 15], 1, 'breath'); }, 4500);   // a slow breath while anything runs on either Mac
+    if (!beat) beat = setInterval(() => { if (!document.hidden) buzz([15, 40, 25, 40, 15], 1, 'breath'); }, 2400);   // a slow breath while anything runs on either Mac
   }
   const api = { phone, running, tap: () => buzz(10, 1, 'tap'), start: () => buzz(18, 1, 'start'), done: () => buzz([12, 60, 12], 2, 'done'), fail: () => buzz([30, 50, 30, 50, 30], 3, 'fail') };
   // every tap on a control (buttons, links, tabs, list rows)
