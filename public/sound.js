@@ -168,9 +168,10 @@
       let done = 0, failed = 0;
       for (const [id] of known) if (!now.has(id)) { const st = recent.get(id); if (st === 'failed') failed++; else if (st) done++; }
       if (failed) { S.fail(); Haptic.fail(); } else if (done) { S.done(); Haptic.done(); }
-      if (started) { setTimeout(S.start, failed || done ? 260 : 0); if (!failed && !done) Haptic.tap(); }
+      if (started) { setTimeout(S.start, failed || done ? 260 : 0); if (!failed && !done) Haptic.start(); }
     }
     known = now;
+    Haptic.running(running);
     applyAmbient(); scheduleTicks();
   }
 
@@ -219,7 +220,13 @@ window.Haptic = (() => {
     if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch {} return; }
     const l = sw(); l.click(); for (let k = 1; k < ticks; k++) setTimeout(() => l.click(), k * 110);
   }
-  const api = { phone, tap: () => buzz(10, 1, 'tap'), done: () => buzz([12, 60, 12], 2, 'done'), fail: () => buzz([30, 50, 30, 50, 30], 3, 'fail') };
+  // heartbeat while jobs run, like the sound's ticks (muted or not); tab hidden = no buzz
+  let beat = null;
+  function running(n) {
+    if (!phone || !n) { clearInterval(beat); beat = null; return; }
+    if (!beat) beat = setInterval(() => { if (!document.hidden) buzz(8, 1, 'tick'); }, 2500);
+  }
+  const api = { phone, running, tap: () => buzz(10, 1, 'tap'), start: () => buzz(18, 1, 'start'), done: () => buzz([12, 60, 12], 2, 'done'), fail: () => buzz([30, 50, 30, 50, 30], 3, 'fail') };
   // every tap on a control (buttons, links, tabs, list rows)
   document.addEventListener('click', (e) => {
     if (!phone || !e.isTrusted) return;
