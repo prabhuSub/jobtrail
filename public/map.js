@@ -146,6 +146,15 @@ function buildDots(e) { // unchanged look: same count, speed, size and glow as b
   }
   gParts.appendChild(g); e.parts = g;
 }
+// read-only, for haptics: the SVG clock and how often a dot reaches the end of a command line (chat → Mac,
+// Mac → job). Same spec as buildDots; the dots themselves are not touched.
+window.jtPulse = () => {
+  if (!svg || !svg.getCurrentTime) return null;
+  const spec = { run: [3, 2.6], write: [2, 1.8], wait: [1, 6], think: [2, 3.2] };
+  let period = 0;
+  for (const e of edges.values()) if (e.parts && e.kind === 'cmd' && spec[e.state]) { const p = spec[e.state][1] / spec[e.state][0]; if (!period || p < period) period = p; }
+  return { t: svg.getCurrentTime(), period };
+};
 function edge(id, kind, pts, state, title) {
   let e = edges.get(id);
   if (!e) {

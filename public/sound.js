@@ -220,11 +220,19 @@ window.Haptic = (() => {
     if (navigator.vibrate) { try { navigator.vibrate(pattern); } catch {} return; }
     const l = sw(); l.click(); for (let k = 1; k < ticks; k++) setTimeout(() => l.click(), k * 110);
   }
-  // breathing pulse while jobs run on either Mac (muted or not); tab hidden = no buzz
-  let beat = null;
+  // v8: one soft tick each time a pulse dot reaches the end of a line on the map (chat → Mac, Mac → job),
+  // in step with the dots, while anything runs on either Mac; tab hidden = no buzz
+  let beat = null, lastK = -1;
   function running(n) {
     if (!phone || !n) { clearInterval(beat); beat = null; return; }
-    if (!beat) beat = setInterval(() => { if (!document.hidden) buzz([14, 120, 10], 1, 'pulse'); }, 2400);   // a heartbeat (lub-dub) while anything runs on either Mac
+    if (beat) return;
+    beat = setInterval(() => {
+      const p = window.jtPulse?.();
+      if (!p || !p.period || document.hidden) { lastK = -1; return; }
+      const k = Math.floor(p.t / p.period);
+      if (lastK !== -1 && k !== lastK) buzz(8, 1, 'tick');
+      lastK = k;
+    }, 40);
   }
   const api = { phone, running, tap: () => buzz(10, 1, 'tap'), start: () => buzz(18, 1, 'start'), done: () => buzz([12, 60, 12], 2, 'done'), fail: () => buzz([30, 50, 30, 50, 30], 3, 'fail') };
   // every tap on a control (buttons, links, tabs, list rows)
