@@ -227,9 +227,11 @@ window.Haptic = (() => {
     if (!phone || !n) { clearInterval(beat); beat = null; return; }
     if (beat) return;
     beat = setInterval(() => {
+      if (document.hidden) { lastK = -1; return; }
+      // in step with the map's dots when they're on screen; otherwise (Jobs/Running/Macs view, map not drawn)
+      // the same running rhythm (one dot per 2.6 s / 3) on the page clock, so it never goes quiet
       const p = window.jtPulse?.();
-      if (!p || !p.period || document.hidden) { lastK = -1; return; }
-      const k = Math.floor(p.t / p.period);
+      const k = p && p.period ? Math.floor(p.t / p.period) : -2 - Math.floor(performance.now() / 866.7);
       if (lastK !== -1 && k !== lastK) buzz(8, 1, 'tick');
       lastK = k;
     }, 40);
